@@ -1,0 +1,221 @@
+name: Sync Codex desktop to R2
+# 把 Codex 桌面版同步到 PonteX 的 R2（PonteX One 的 B 源）。
+#   每 30 分钟看一次上游有没有新版。有新版：先在 macOS / Windows 上验过哈希和系统签名，
+#   通过的文件才上传；全部到齐、长度核对无误，最后才更新 latest 清单。客户端只认 latest 里的版本，
+#   所以任何一步失败都不会让用户看到半成品。旧版本只保留最近 3 个。
+#   需要：Secrets R2_ACCOUNT_ID / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY，Variables R2_BUCKET / R2_PUBLIC_BASE。
+#   公开仓库：GitHub 自带的测试机不计分钟数。只由定时、手动和推送到 main 触发，外人提的合并请求拿不到 Secrets。
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 版本没变也重新同步
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: pontex-codex-mirror
+  cancel-in-progress: false
+env:
+  SOURCE: https://github.com/Wangnov/codex-app-mirror
+  PUBLIC: ${{ vars.R2_PUBLIC_BASE }}
+  BUCKET: ${{ vars.R2_BUCKET }}
+  ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  # R2 不支持 aws cli 新版默认的 CRC 校验头
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      sync: ${{ steps.v.outputs.sync }}
+    steps:
+      - id: v
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 "$SOURCE/releases/latest/download/release-manifest.json" -o upstream.json
+          version=$(jq -r .codexVersion upstream.json)
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "上游版本号不对：$version"; exit 1; }
+          ours=$(curl -fsSL "$PUBLIC/codex-app/latest/release-manifest.json" 2>/dev/null | jq -r .codexVersion 2>/dev/null || echo none)
+          echo "上游 $version，R2 上 $ours"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$version" != "$ours" ] || [ "${{ inputs.force }}" = "true" ]; then sync=true; else sync=false; fi
+          echo "sync=$sync" >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: check
+    if: needs.check.outputs.sync == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Download, verify, upload
+        env:
+          V: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p out; exec > >(tee out/macos.log) 2>&1
+          base="$SOURCE/releases/download/codex-app-$V"
+          curl -fsSL --retry 5 "$base/release-manifest.json" -o m.json
+          [ "$(jq -r .codexVersion m.json)" = "$V" ]
+          for arch in arm64 x64; do
+            f="Codex-mac-$arch.dmg"
+            want=$(jq -r ".sources.macos.$arch.sha256" m.json)
+            [ "$(jq -r ".sources.macos.$arch.teamIdentifier" m.json)" = 2DC432GLL2 ]
+            official=$(jq -r ".sources.macos.$arch.url" m.json)
+            case "$official" in https://persistent.oaistatic.com/*) ;; *) official="" ;; esac
+            # 优先从 OpenAI 官方 CDN 取：和镜像是同一个文件，哈希一样
+            curl -fL --retry 5 -sS -o "$f" "${official:-$base/$f}" || curl -fL --retry 5 -sS -o "$f" "$base/$f"
+            echo "$want  $f" | shasum -a 256 -c -
+            mp=$(mktemp -d)
+            hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mp" "$f" >/dev/null
+            app=$(find "$mp" -maxdepth 1 -name "*.app" | head -1)
+            codesign --verify --deep --strict \
+              -R '=anchor apple generic and identifier "com.openai.codex" and certificate leaf[subject.OU] = "2DC432GLL2"' "$app"
+            spctl --assess --type execute -vv "$app"
+            hdiutil detach "$mp" -quiet
+            aws s3 cp "$f" "s3://$BUCKET/codex-app/releases/$V/$f" --endpoint-url "$ENDPOINT" \
+              --content-type application/x-apple-diskimage --cache-control "public, max-age=31536000, immutable" --no-progress
+            rm -f "$f"
+            echo "✓ $f"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mirror-macos, path: out/* }
+
+  windows:
+    needs: check
+    if: needs.check.outputs.sync == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Download, verify, upload
+        shell: pwsh
+        env:
+          V: ${{ needs.check.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          New-Item -ItemType Directory -Force out | Out-Null
+          Start-Transcript -Path out/windows.log
+          $base = "$env:SOURCE/releases/download/codex-app-$env:V"
+          curl.exe -fsSL --retry 5 -o m.json "$base/release-manifest.json"
+          $m = Get-Content m.json -Raw | ConvertFrom-Json
+          if ($m.codexVersion -ne $env:V) { throw "manifest version $($m.codexVersion)" }
+          foreach ($arch in 'x64', 'arm64') {
+            $w = $m.sources.windows.architectures.$arch
+            if (-not $w) { throw "no $arch" }
+            $file = "$($w.packageMoniker).Msix"
+            if ($file -notmatch '^OpenAI\.Codex_[0-9.]+_(x64|arm64)__2p2nqsd0c76g0\.Msix$') { throw "moniker $file" }
+            $want = $m.derived.latestChecksums.$file
+            curl.exe -fL --retry 5 -sS -o $file "$base/$file"
+            $got = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLower()
+            if ($got -ne $want) { throw "$file sha256 $got != $want" }
+            # 微软商店目录登记的哈希：和镜像算的必须是同一个
+            $catalog = [BitConverter]::ToString([Convert]::FromBase64String($w.catalog.hash)).Replace('-', '').ToLower()
+            if ($catalog -ne $got) { throw "$file catalog $catalog != $got" }
+            # 商店签名：Windows 自己验
+            $sig = Get-AuthenticodeSignature $file
+            "$file  $($sig.Status)  $($sig.SignerCertificate.Subject)  <-  $($sig.SignerCertificate.Issuer)"
+            if ($sig.Status -ne 'Valid') { throw "$file signature $($sig.Status)" }
+            if ($sig.SignerCertificate.Subject -notmatch [regex]::Escape('CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B')) { throw "$file publisher" }
+            aws s3 cp $file "s3://$env:BUCKET/codex-app/releases/$env:V/$file" --endpoint-url $env:ENDPOINT `
+              --content-type application/vnd.ms-appx --cache-control "public, max-age=31536000, immutable" --no-progress
+            if ($LASTEXITCODE) { throw "upload $file" }
+            Remove-Item $file
+            "✓ $file"
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mirror-windows, path: out/* }
+
+  publish:
+    needs: [check, macos, windows]
+    if: needs.check.outputs.sync == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Publish manifest
+        env:
+          V: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          s3() { aws "$@" --endpoint-url "$ENDPOINT"; }
+          base="$SOURCE/releases/download/codex-app-$V"
+          curl -fsSL --retry 5 "$base/release-manifest.json" -o release-manifest.json
+          curl -fsSL --retry 5 "$base/SHA256SUMS.txt" -o SHA256SUMS.txt
+          # 清单里的每个包都在 R2 上、长度对得上，才发布
+          files=$(jq -r '"Codex-mac-arm64.dmg", "Codex-mac-x64.dmg", (.sources.windows.architectures[] | .packageMoniker + ".Msix")' release-manifest.json)
+          for f in $files; do
+            case "$f" in
+              Codex-mac-arm64.dmg) want=$(jq -r .sources.macos.arm64.contentLength release-manifest.json) ;;
+              Codex-mac-x64.dmg) want=$(jq -r .sources.macos.x64.contentLength release-manifest.json) ;;
+              *) want=$(jq -r --arg m "${f%.Msix}" '.sources.windows.architectures[] | select(.packageMoniker == $m) | .contentLength' release-manifest.json) ;;
+            esac
+            got=$(s3 s3api head-object --bucket "$BUCKET" --key "codex-app/releases/$V/$f" --query ContentLength --output text)
+            [ "$got" = "$want" ] || { echo "$f 长度 $got != $want"; exit 1; }
+            code=$(curl -s -o /dev/null -w '%{http_code}' -r 0-0 "$PUBLIC/codex-app/releases/$V/$f")
+            [ "$code" = 206 ] || { echo "$f 公开地址不可用（$code）"; exit 1; }
+            echo "✓ $f $got"
+          done
+          s3 s3 cp release-manifest.json "s3://$BUCKET/codex-app/releases/$V/release-manifest.json" --no-progress
+          s3 s3 cp SHA256SUMS.txt "s3://$BUCKET/codex-app/releases/$V/SHA256SUMS.txt" --no-progress
+          # 最后一步：切换 latest。客户端从这一刻起才会用到新版本
+          s3 s3 cp release-manifest.json "s3://$BUCKET/codex-app/latest/release-manifest.json" \
+            --content-type application/json --cache-control "no-cache" --no-progress
+          # 旧版本只留最近 3 个
+          old=$(s3 s3 ls "s3://$BUCKET/codex-app/releases/" | awk '{print $2}' | tr -d / | sort -V | head -n -3)
+          for o in $old; do s3 s3 rm --recursive "s3://$BUCKET/codex-app/releases/$o/"; echo "清理 $o"; done
+      - name: VC++ runtime
+        # 和 PonteX One 的 src-tauri/src/pontex/installer/desktop_win.rs 里那两个地址一致；路径里那一段就是 SHA-256
+        env:
+          VCREDIST: >-
+            https://download.visualstudio.microsoft.com/download/pr/e9604e21-4b79-4096-a4b3-1b63d4b55b4d/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe
+            https://download.visualstudio.microsoft.com/download/pr/d7450eb5-03e1-436d-9e7e-deb5fe4759b3/5139E1440C3A20B92153A4DB561C069A0175AAF76C276C3E5B6F56099EDCF4B0/VC_redist.arm64.exe
+        run: |
+          set -euo pipefail
+          s3() { aws "$@" --endpoint-url "$ENDPOINT"; }
+          for url in $VCREDIST; do
+            file=${url##*/}
+            sha=$(echo "$url" | awk -F/ '{print tolower($(NF-1))}')
+            key="vcredist/$sha/$file"
+            if s3 s3api head-object --bucket "$BUCKET" --key "$key" >/dev/null 2>&1; then echo "已有 $key"; continue; fi
+            curl -fL --retry 5 -sS -o "$file" "$url"
+            echo "$sha  $file" | sha256sum -c -
+            s3 s3 cp "$file" "s3://$BUCKET/$key" --cache-control "public, max-age=31536000, immutable" --no-progress
+            echo "✓ $key"
+          done
+
+  # 同步过、或者哪一步失败了，就把各步日志推到 logs 分支，方便排查（也算仓库活动，定时任务不会因为 60 天没动静被停掉）
+  logs:
+    needs: [check, macos, windows, publish]
+    if: always() && (needs.check.outputs.sync == 'true' || contains(needs.*.result, 'failure'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { path: out, pattern: "mirror-*" }
+      - name: Push logs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out && cd out
+          echo "check=${{ needs.check.result }} macos=${{ needs.macos.result }} windows=${{ needs.windows.result }} publish=${{ needs.publish.result }} version=${{ needs.check.outputs.version }} run $GITHUB_RUN_ID" > RESULT
+          git init -q -b logs
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "sync $GITHUB_RUN_ID"
+          git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            push -q -f "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/logs"
