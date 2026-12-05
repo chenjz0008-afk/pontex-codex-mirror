@@ -1,0 +1,12 @@
+Codex-mac-arm64.dmg: OK
+/var/folders/9d/l02zfgrs7c16twd3wbpdmhkc0000gn/T/tmp.vgBhyDloM5/ChatGPT.app: accepted
+source=Notarized Developer ID
+origin=Developer ID Application: OpenAI OpCo, LLC (2DC432GLL2)
+upload: ./Codex-mac-arm64.dmg to s3://pontex-mirror/codex-app/releases/26.1201.41126/Codex-mac-arm64.dmg
+✓ Codex-mac-arm64.dmg
+Codex-mac-x64.dmg: OK
+/var/folders/9d/l02zfgrs7c16twd3wbpdmhkc0000gn/T/tmp.3ZhOOs3hin/ChatGPT.app: accepted
+source=Notarized Developer ID
+origin=Developer ID Application: OpenAI OpCo, LLC (2DC432GLL2)
+upload: ./Codex-mac-x64.dmg to s3://pontex-mirror/codex-app/releases/26.1201.41126/Codex-mac-x64.dmg
+✓ Codex-mac-x64.dmg
