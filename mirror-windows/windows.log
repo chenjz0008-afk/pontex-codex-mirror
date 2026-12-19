@@ -1,0 +1,42 @@
+**********************
+PowerShell transcript start
+Start time: 20261219103920
+Username: runnervm4wwbs\runneradmin
+RunAs User: runnervm4wwbs\runneradmin
+Configuration Name: 
+Machine: runnervm4wwbs (Microsoft Windows NT 10.0.20348.0)
+Host Application: C:\Program Files\PowerShell\7\pwsh.dll -command . 'D:\a\_temp\7c93a814-65ee-44ff-aca6-02949fa90a8e.ps1'
+Process ID: 5784
+PSVersion: 7.6.11
+PSEdition: Core
+GitCommitId: 7.6.11
+OS: Microsoft Windows 10.0.20348
+Platform: Win32NT
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1, 6.0, 7.0
+PSRemotingProtocolVersion: 2.4
+SerializationVersion: 1.1.0.1
+WSManStackVersion: 3.0
+**********************
+Transcript started, output file is out/windows.log
+
+
+OpenAI.Codex_26.1215.5372.0_x64__2p2nqsd0c76g0.Msix  Valid  CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B  <-  CN=Microsoft Marketplace CA G 024, OU=AOC, O=Microsoft Corporation, L=Redmond, S=Washington, C=US
+
+✓ OpenAI.Codex_26.1215.5372.0_x64__2p2nqsd0c76g0.Msix
+
+PS>TerminatingError(): "OpenAI.Codex_26.1215.5372.0_arm64__2p2nqsd0c76g0.Msix catalog a79dc92cb46711c8785d2b88e35a3dc554dca74436d04cf00dd8e33f878b9568 != 505d2c5d34872c8ef987353f666279e9e974dce93bc4494b6792c2dd813651d0"
+>> TerminatingError(): "OpenAI.Codex_26.1215.5372.0_arm64__2p2nqsd0c76g0.Msix catalog a79dc92cb46711c8785d2b88e35a3dc554dca74436d04cf00dd8e33f878b9568 != 505d2c5d34872c8ef987353f666279e9e974dce93bc4494b6792c2dd813651d0"
+Exception: D:\a\_temp\7c93a814-65ee-44ff-aca6-02949fa90a8e.ps1:21
+Line |
+  21 |    if ($catalog -ne $got) { throw "$file catalog $catalog != $got" }
+     |                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     | OpenAI.Codex_26.1215.5372.0_arm64__2p2nqsd0c76g0.Msix catalog
+     | a79dc92cb46711c8785d2b88e35a3dc554dca74436d04cf00dd8e33f878b9568 !=
+     | 505d2c5d34872c8ef987353f666279e9e974dce93bc4494b6792c2dd813651d0
+
+PS>$global:?
+False
+**********************
+PowerShell transcript end
+End time: 20261219104009
+**********************
