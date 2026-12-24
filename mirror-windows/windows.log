@@ -1,0 +1,35 @@
+**********************
+PowerShell transcript start
+Start time: 20261224014856
+Username: runnervm4wwbs\runneradmin
+RunAs User: runnervm4wwbs\runneradmin
+Configuration Name: 
+Machine: runnervm4wwbs (Microsoft Windows NT 10.0.20348.0)
+Host Application: C:\Program Files\PowerShell\7\pwsh.dll -command . 'D:\a\_temp\d3743bb4-793f-4b01-8d40-d1bd4bbb530b.ps1'
+Process ID: 3524
+PSVersion: 7.6.11
+PSEdition: Core
+GitCommitId: 7.6.11
+OS: Microsoft Windows 10.0.20348
+Platform: Win32NT
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1, 6.0, 7.0
+PSRemotingProtocolVersion: 2.4
+SerializationVersion: 1.1.0.1
+WSManStackVersion: 3.0
+**********************
+Transcript started, output file is out/windows.log
+
+
+OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0.Msix  Valid  CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B  <-  CN=Microsoft Marketplace CA G 024, OU=AOC, O=Microsoft Corporation, L=Redmond, S=Washington, C=US
+
+✓ OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0.Msix
+
+OpenAI.Codex_26.1218.6710.0_arm64__2p2nqsd0c76g0.Msix  Valid  CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B  <-  CN=Microsoft Marketplace CA G 023, OU=AOC, O=Microsoft Corporation, L=Redmond, S=Washington, C=US
+
+✓ OpenAI.Codex_26.1218.6710.0_arm64__2p2nqsd0c76g0.Msix
+PS>$global:?
+True
+**********************
+PowerShell transcript end
+End time: 20261224015008
+**********************
